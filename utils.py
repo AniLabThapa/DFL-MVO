@@ -3,18 +3,15 @@ General utilities: reproducibility, device management, and portfolio metrics
 (annualized return, Sharpe ratio, maximum drawdown, terminal wealth) used to
 reproduce Table 2 of the paper.
 """
+
 import os
 import random
 import logging
-from typing import Tuple
 
 import numpy as np
 import torch
 
 
-# --------------------------------------------------------------------------- #
-# Reproducibility & device
-# --------------------------------------------------------------------------- #
 def set_seed(seed: int) -> None:
     random.seed(seed)
     np.random.seed(seed)
@@ -36,7 +33,7 @@ def ensure_dirs(*dirs: str) -> None:
 def get_logger(name: str, log_dir: str = "./outputs/logs") -> logging.Logger:
     ensure_dirs(log_dir)
     logger = logging.getLogger(name)
-    if logger.handlers:  # avoid duplicate handlers on repeated calls
+    if logger.handlers:
         return logger
     logger.setLevel(logging.INFO)
     fmt = logging.Formatter("%(asctime)s | %(name)s | %(levelname)s | %(message)s")
@@ -51,21 +48,49 @@ def get_logger(name: str, log_dir: str = "./outputs/logs") -> logging.Logger:
     return logger
 
 
+def build_checkpoint_path(
+    checkpoint_dir,
+    experiment_name,
+    max_weight_k,
+    mse_scale,
+    weight_decay,
+    hidden_dim,
+    dropout,
+    alpha,
+    lam,
+    seed,
+    beta: float = 0.0,
+    tag: str = "",
+):
+    """beta/tag are appended only when set, so old checkpoint names stay valid.
+    Use `tag` for anything else that changes the trained model but is not in
+    the name (e.g. 'rs20_cr0.0001' = return_scale / cov_ridge), otherwise a
+    resumed run can silently load a checkpoint trained on different data."""
+    beta_part = f"_beta{beta}" if beta > 0 else ""
+    tag_part = f"_{tag}" if tag else ""
+    return os.path.join(
+        checkpoint_dir,
+        f"{experiment_name}_k{max_weight_k}_ms{mse_scale}_wd{weight_decay}_"
+        f"hd{hidden_dim}_do{dropout}_alpha{alpha}{beta_part}_lambda{lam}_seed{seed}"
+        f"{tag_part}.pt",
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Portfolio performance metrics (Table 2 in the paper)
 # --------------------------------------------------------------------------- #
 def annualized_return(daily_returns: np.ndarray, periods_per_year: int = 252) -> float:
-    """Geometric annualized return from a series of daily portfolio returns."""
     daily_returns = np.asarray(daily_returns, dtype=float)
-    cum = np.prod(1.0 + daily_returns)
     n = len(daily_returns)
     if n == 0:
         return 0.0
+    cum = np.prod(1.0 + daily_returns)
     return cum ** (periods_per_year / n) - 1.0
 
 
-def sharpe_ratio(daily_returns: np.ndarray, risk_free: float = 0.0,
-                  periods_per_year: int = 252) -> float:
+def sharpe_ratio(
+    daily_returns: np.ndarray, risk_free: float = 0.0, periods_per_year: int = 252
+) -> float:
     daily_returns = np.asarray(daily_returns, dtype=float)
     excess = daily_returns - risk_free / periods_per_year
     std = excess.std(ddof=1)

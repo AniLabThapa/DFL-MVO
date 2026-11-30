@@ -2,6 +2,7 @@
 Plotting routines reproducing Figures 2-5 of the paper.
 All functions save a PNG to `outputs/figures/` and return the matplotlib Figure.
 """
+
 import os
 from typing import Dict, List
 
@@ -9,15 +10,20 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 
-def plot_mse_and_regret_vs_alpha(results: Dict[float, Dict[float, Dict]],
-                                  alphas: List[float], lambdas: List[float],
-                                  out_dir: str = "./outputs/figures") -> None:
+def plot_mse_and_regret_vs_alpha(
+    results: Dict[float, Dict[float, Dict]],
+    alphas: List[float],
+    lambdas: List[float],
+    out_dir: str = "./outputs/figures",
+) -> None:
     """Figure 2: MSE loss (log scale) and regret vs alpha, one panel per lambda.
     `results[lam][alpha]` must contain keys 'mse_by_seed' and 'regret_by_seed'
     (lists over seeds) so we can show the seed distribution as a boxplot.
     """
     os.makedirs(out_dir, exist_ok=True)
-    fig, axes = plt.subplots(2, len(lambdas), figsize=(4 * len(lambdas), 7), sharex=True)
+    fig, axes = plt.subplots(
+        2, len(lambdas), figsize=(4 * len(lambdas), 7), sharex=True
+    )
 
     for col, lam in enumerate(lambdas):
         mse_data = [results[lam][a]["mse_by_seed"] for a in alphas]
@@ -44,14 +50,19 @@ def plot_mse_and_regret_vs_alpha(results: Dict[float, Dict[float, Dict]],
     plt.close(fig)
 
 
-def plot_updown_bias(bias_results: Dict[float, Dict[float, tuple]],
-                      alphas: List[float], lambdas: List[float],
-                      out_dir: str = "./outputs/figures") -> None:
+def plot_updown_bias(
+    bias_results: Dict[float, Dict[float, tuple]],
+    alphas: List[float],
+    lambdas: List[float],
+    out_dir: str = "./outputs/figures",
+) -> None:
     """Figure 3: Up/Down group prediction bias polarization vs alpha.
     bias_results[lam][alpha] = (up_bias, down_bias)
     """
     os.makedirs(out_dir, exist_ok=True)
-    fig, axes = plt.subplots(1, len(lambdas), figsize=(4 * len(lambdas), 4), sharey=True)
+    fig, axes = plt.subplots(
+        1, len(lambdas), figsize=(4 * len(lambdas), 4), sharey=True
+    )
     if len(lambdas) == 1:
         axes = [axes]
 
@@ -73,16 +84,22 @@ def plot_updown_bias(bias_results: Dict[float, Dict[float, tuple]],
     plt.close(fig)
 
 
-def plot_inout_distributions(dist_results: Dict[float, Dict[float, tuple]],
-                              alphas: List[float], lambdas: List[float],
-                              out_dir: str = "./outputs/figures") -> None:
+def plot_inout_distributions(
+    dist_results: Dict[float, Dict[float, tuple]],
+    alphas: List[float],
+    lambdas: List[float],
+    out_dir: str = "./outputs/figures",
+) -> None:
     """Figure 4: histogram of predicted returns for IN vs OUT portfolio groups.
     dist_results[lam][alpha] = (in_returns_array, out_returns_array)
     """
     os.makedirs(out_dir, exist_ok=True)
-    fig, axes = plt.subplots(len(lambdas), len(alphas),
-                              figsize=(3.2 * len(alphas), 2.6 * len(lambdas)),
-                              sharex=True)
+    fig, axes = plt.subplots(
+        len(lambdas),
+        len(alphas),
+        figsize=(3.2 * len(alphas), 2.6 * len(lambdas)),
+        sharex=True,
+    )
     axes = np.atleast_2d(axes)
 
     for row, lam in enumerate(lambdas):
@@ -96,21 +113,25 @@ def plot_inout_distributions(dist_results: Dict[float, Dict[float, tuple]],
             if col == 0:
                 ax.set_ylabel(f"$\\lambda$={lam}\nDensity")
     axes[0, 0].legend()
-    fig.suptitle("Predicted return distributions: IN vs OUT groups (Figure 4 reproduction)")
+    fig.suptitle(
+        "Predicted return distributions: IN vs OUT groups (Figure 4 reproduction)"
+    )
     fig.tight_layout()
     fig.savefig(os.path.join(out_dir, "figure4_inout_distributions.png"), dpi=150)
     plt.close(fig)
 
 
-def plot_topbottom_bias_timeseries(series_mse: Dict, series_dfl: Dict,
-                                    out_dir: str = "./outputs/figures") -> None:
+def plot_topbottom_bias_timeseries(
+    series_mse: Dict, series_dfl: Dict, out_dir: str = "./outputs/figures"
+) -> None:
     """Figure 5: prediction bias time series for top/bottom-weighted assets
     under MSE (alpha=0) vs pure DFL (alpha=1)."""
     os.makedirs(out_dir, exist_ok=True)
     fig, axes = plt.subplots(1, 2, figsize=(13, 4.5), sharex=True)
 
-    for ax, series, title in zip(axes, [series_mse, series_dfl],
-                                  [r"$\alpha=0$ (MSE)", r"$\alpha=1$ (DFL)"]):
+    for ax, series, title in zip(
+        axes, [series_mse, series_dfl], [r"$\alpha=0$ (MSE)", r"$\alpha=1$ (DFL)"]
+    ):
         dates = series["dates"]
         for key, values in series.items():
             if key == "dates":
@@ -122,7 +143,9 @@ def plot_topbottom_bias_timeseries(series_mse: Dict, series_dfl: Dict,
     axes[0].set_ylabel("Prediction Bias")
     axes[1].legend(loc="upper right", fontsize=8)
     fig.autofmt_xdate()
-    fig.suptitle("Prediction bias: top vs bottom-weighted assets (Figure 5 reproduction)")
+    fig.suptitle(
+        "Prediction bias: top vs bottom-weighted assets (Figure 5 reproduction)"
+    )
     fig.tight_layout()
     fig.savefig(os.path.join(out_dir, "figure5_topbottom_bias_timeseries.png"), dpi=150)
     plt.close(fig)

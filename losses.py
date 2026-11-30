@@ -1,92 +1,155 @@
 """
-Loss functions from Section 4.2 of the paper.
+Loss functions: MSE, MVO regret and multifractal MF regularization.
 
-L_MSE      : Eq. (10)-style, standard prediction loss
-L_MVO      : Eq. (11), the decision-focused regret loss
-L_Combined : Eq. (12), alpha * L_MVO + (1 - alpha) * L_MSE
+    L_total =
+        alpha * L_regret
+        + (1 - alpha) * mse_scale * L_MSE
+        + beta * L_MF
+
+beta = 0 reproduces the original MSE + MVO regret objective.
+alpha = 1, beta = 0 gives the original decision-focused objective.
 """
+
 import torch
 import torch.nn as nn
 
-from models.mvo_layer import DifferentiableMVOLayer
+from models.mvo_cache import get_mvo_layer
 
 
 def mse_loss(mu_hat: torch.Tensor, mu_star: torch.Tensor) -> torch.Tensor:
-    """L_MSE = (1/N) * sum_i (mu*_i - mu_hat_i)^2, averaged over the batch."""
     return nn.functional.mse_loss(mu_hat, mu_star, reduction="mean")
 
 
-def mvo_objective_value(w: torch.Tensor, mu: torch.Tensor, Sigma: torch.Tensor,
-                         lam: float) -> torch.Tensor:
-    """f(w, mu) = lambda * w^T Sigma w - mu^T w   (note: this is the *risk-adjusted
-    cost*, i.e. the negative of the utility maximized in Eq. 4/5, matching the
-    sign convention used for the regret in Eq. 11)."""
+def mvo_objective_value(
+    w: torch.Tensor,
+    mu: torch.Tensor,
+    Sigma: torch.Tensor,
+    lam: float,
+) -> torch.Tensor:
     quad = torch.einsum("bi,bij,bj->b", w, Sigma, w)
     lin = torch.einsum("bi,bi->b", mu, w)
     return lam * quad - lin
 
 
 class MVORegretLoss(nn.Module):
-    """L_MVO = Regret(w*(mu_hat), mu*)
-             = f(w*(mu_hat), mu*) - f(w*(mu*), mu*)                (Eq. 11)
-
-    Requires solving the MVO problem twice per batch element: once with the
-    model's prediction mu_hat (the actual decision that would be taken) and
-    once with the ground truth mu* (the oracle decision), so that regret is
-    always >= 0 and measures the cost of imperfect prediction *in decision
-    space* rather than in prediction space.
-    """
-
-    def __init__(self, n_assets: int, lam: float, max_weight_k=None,
-                 long_only: bool = True, fully_invested: bool = True):
+    def __init__(
+        self,
+        n_assets,
+        lam,
+        max_weight_k,
+        device="cpu",
+    ):
         super().__init__()
+
         self.lam = lam
-        self.mvo_layer = DifferentiableMVOLayer(
-            n_assets=n_assets, lam=lam, max_weight_k=max_weight_k,
-            long_only=long_only, fully_invested=fully_invested,
+
+        self.mvo_layer = get_mvo_layer(
+            n_assets,
+            lam,
+            max_weight_k,
+            device,
+            train_mode=True,
         )
 
-    def forward(self, mu_hat: torch.Tensor, mu_star: torch.Tensor,
-                Sigma: torch.Tensor):
-        w_hat = self.mvo_layer(mu_hat, Sigma)          # w*(mu_hat), differentiable
-        with torch.no_grad():
-            w_opt = self.mvo_layer(mu_star, Sigma)     # w*(mu*), oracle decision
+    def forward(
+        self,
+        mu_hat,
+        mu_star,
+        Sigma,
+        L=None,
+        w_opt=None,
+        f_opt=None,
+    ):
+        if w_opt is None or f_opt is None:
+            raise ValueError("MVO regret requires precomputed w_opt and f_opt.")
+
+        w_hat = self.mvo_layer(mu_hat, L=L)
 
         f_hat = mvo_objective_value(w_hat, mu_star, Sigma, self.lam)
-        f_opt = mvo_objective_value(w_opt, mu_star, Sigma, self.lam)
-        regret = (f_hat - f_opt).mean()
-        return regret, w_hat, w_opt
+
+        return (f_hat - f_opt).mean()
 
 
 class CombinedLoss(nn.Module):
-    """L_Combined = alpha * L_MVO + (1 - alpha) * mse_scale * L_MSE   (Eq. 12)"""
-
-    def __init__(self, n_assets: int, lam: float, alpha: float,
-                 mse_scale: float = 1.0, max_weight_k=None,
-                 long_only: bool = True, fully_invested: bool = True):
+    def __init__(
+        self,
+        n_assets,
+        lam,
+        alpha,
+        mse_scale,
+        max_weight_k,
+        device="cpu",
+        beta: float = 0.0,
+        mf_loss: nn.Module | None = None,
+    ):
         super().__init__()
+
+        if not 0.0 <= alpha <= 1.0:
+            raise ValueError("alpha must be between 0 and 1.")
+
+        if beta < 0:
+            raise ValueError("beta must be non-negative.")
+
         self.alpha = alpha
+        self.beta = beta
         self.mse_scale = mse_scale
-        self.mvo_loss = MVORegretLoss(
-            n_assets=n_assets, lam=lam, max_weight_k=max_weight_k,
-            long_only=long_only, fully_invested=fully_invested,
+        self.mf_loss = mf_loss
+
+        if beta > 0 and mf_loss is None:
+            raise ValueError("beta > 0 requires an mf_loss module.")
+
+        self.mvo_loss = (
+            MVORegretLoss(
+                n_assets=n_assets,
+                lam=lam,
+                max_weight_k=max_weight_k,
+                device=device,
+            )
+            if alpha > 0
+            else None
         )
 
-    def forward(self, mu_hat: torch.Tensor, mu_star: torch.Tensor,
-                Sigma: torch.Tensor):
+    def forward(
+        self,
+        mu_hat,
+        mu_star,
+        Sigma,
+        L=None,
+        w_opt=None,
+        f_opt=None,
+        mf_target=None,
+    ):
         l_mse = mse_loss(mu_hat, mu_star)
-        if self.alpha > 0:
-            l_mvo, w_hat, w_opt = self.mvo_loss(mu_hat, mu_star, Sigma)
-        else:
-            # skip the (expensive) optimization solve entirely when alpha == 0
-            l_mvo = torch.zeros((), device=mu_hat.device)
-            w_hat, w_opt = None, None
 
-        total = self.alpha * l_mvo + (1 - self.alpha) * self.mse_scale * l_mse
+        if self.alpha > 0:
+            l_mvo = self.mvo_loss(
+                mu_hat,
+                mu_star,
+                Sigma,
+                L=L,
+                w_opt=w_opt,
+                f_opt=f_opt,
+            )
+        else:
+            l_mvo = mu_hat.new_zeros(())
+
+        if self.beta > 0:
+            if mf_target is None:
+                raise ValueError("MF loss requires mf_target in the batch.")
+
+            l_mf = self.mf_loss(mu_hat, mf_target)
+        else:
+            l_mf = mu_hat.new_zeros(())
+
+        total = (
+            self.alpha * l_mvo
+            + (1.0 - self.alpha) * self.mse_scale * l_mse
+            + self.beta * l_mf
+        )
+
         return {
             "total": total,
             "mse": l_mse.detach(),
-            "mvo_regret": l_mvo.detach() if torch.is_tensor(l_mvo) else l_mvo,
-            "w_hat": w_hat,
-            "w_opt": w_opt,
+            "mvo_regret": l_mvo.detach(),
+            "mf": l_mf.detach(),
         }
